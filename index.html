@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Daily Crypto — Shorts live overlay</title>
+<meta name="viewport" content="width=1080,height=1920">
+<!--
+  OBS Browser Source for a VERTICAL YouTube Shorts live stream: 1080x1920, position 0,0, on a 1080x1920 canvas.
+  Slots are transparent: put the sources UNDER this page.
+    ?layout=a (default)  CHART 24,376 1032x581 (16:9 = the whole display, both charts as on screen) · CAM 24,1121 896x504
+    ?layout=b            BTC CHART 24,312 1032x376 · ETH CHART 24,756 1032x376 · CAM 24,1212 544x408
+  Everything important stays out of YouTube's own UI zones (top bar, bottom-left chat, right-side buttons).
+  Options: ?preview=1 (gray labelled slots) ?demo=1 (sample prices + news, no network) ?safe=1 (rough YouTube UI zones)
+           ?still=1 (no animation, for screenshots) ?price=0 ?news=0 ?ticker=0
+  Face cam from VDO.Ninja (optional):  ?vdo=STREAM_ID&vdopw=PASSWORD&vdoroom=ROOM (+ &vdomute=1)
+  The ID / password live only in the OBS URL, never in this public repo.
+-->
+<style>
+  @font-face { font-family: "Inter"; src: url("fonts/Inter.ttf") format("truetype"); font-weight: 100 900; font-display: block; }
+  @font-face { font-family: "Anton"; src: url("fonts/Anton.ttf") format("truetype"); font-display: block; }
+  :root { --bg: #0A0B0D; --panel: #111316; --off: #F4F4F2; --gold: #F5B731; --red: #EF4444; --line: rgba(255,255,255,.08); --muted: #8A8C92;
+          --frame: rgba(245,183,49,.55); --btc: #F7931A; --eth: #627EEA; }
+  html, body { margin: 0; width: 1080px; height: 1920px; overflow: hidden; background: transparent; }
+  body { position: relative; font-family: Inter, sans-serif; }
+  .abs { position: absolute; }
+
+  #bg { position: absolute; inset: 0; background: var(--bg); }
+  .frame { position: absolute; box-sizing: border-box; border: 2px solid var(--frame); border-radius: 16px; pointer-events: none; }
+
+  /* header (below YouTube's top bar zone) */
+  #hdr { position: absolute; left: 24px; right: 24px; top: 168px; height: 72px; display: flex; align-items: center; gap: 16px; }
+  #logo { width: 64px; height: 64px; border-radius: 16px; flex-shrink: 0; background: #ff4fa8 url("assets/logo.webp") no-repeat;
+          background-size: 120.5px 67.8px; background-position: -27px -0.6px; }
+  #brand { display: flex; flex-direction: column; line-height: 1; }
+  #brand b { font: 400 40px Anton, sans-serif; letter-spacing: 1px; color: var(--gold); }
+  #brand span { font: 700 12px Inter, sans-serif; letter-spacing: 4.5px; color: var(--muted); margin-top: 6px; }
+  #clk { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--off); white-space: nowrap; }
+  #clk .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--red); animation: blink 1.2s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: .3; } }
+  #clk .col { display: flex; flex-direction: column; line-height: 1; align-items: flex-end; }
+  #clk .l1 { font: 800 12px Inter, sans-serif; letter-spacing: 2.4px; color: #ff8a8a; }
+  #clk .l2 { font: 700 22px Inter, sans-serif; margin-top: 5px; font-variant-numeric: tabular-nums; }
+  #clk .l2 small { font-size: 12px; letter-spacing: 1.5px; color: var(--muted); margin-left: 5px; }
+
+  /* price plates (price.js) — simple flat cards */
+  .plate { background: var(--panel) !important; border: 1px solid var(--line) !important; box-shadow: none !important; border-radius: 14px !important; }
+  .plate .chg { font-size: 17px !important; }
+
+  /* news (news.js) */
+  #band { width: 1080px !important; }
+  #band .slide { left: 24px; right: 24px; }
+  #timer { display: none; }
+
+  /* CRYPTO LIVE messages (slides.js) */
+  #tick { position: absolute; overflow: hidden; }
+  #tick .sl { position: absolute; left: 0; top: 0; bottom: 0; display: flex; align-items: center; gap: 12px; will-change: transform; transform: translateX(0);
+              transition: transform .55s cubic-bezier(.22,1,.36,1); }
+  #tick .sl.out { opacity: 0; transition: transform .45s cubic-bezier(.55,0,1,.45), opacity .45s ease-in; }
+  #tick .sl svg { flex-shrink: 0; width: 28px; height: 28px; }
+  #tick .tx { font: 400 26px Anton, sans-serif; letter-spacing: 1px; color: var(--off); line-height: 1.15; white-space: normal; }
+  #tick .key { color: var(--gold); }
+  .lab { position: absolute; display: flex; align-items: center; gap: 9px; font: 800 13px Inter, sans-serif; letter-spacing: 3px; color: var(--gold); }
+  .lab i { width: 9px; height: 9px; border-radius: 50%; background: var(--red); animation: blink 1.2s ease-in-out infinite; }
+
+  /* ---------- layout A: one 16:9 display (both charts as on screen) ---------- */
+  body.la .plate { top: 256px !important; width: 510px !important; height: 104px !important; padding: 0 18px 0 20px !important; }
+  body.la #BTC { left: 24px !important; } body.la #ETH { left: 546px !important; }
+  body.la .plate .price { font-size: 40px !important; }
+  body.la .ph { top: 256px; width: 510px; height: 104px; }
+  body.la #band { top: 969px !important; height: 60px !important; }
+  body.la #band .slide { height: 60px; }
+  body.la #bar { left: 24px; top: 1041px; width: 1032px; height: 64px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); box-sizing: border-box; }
+  body.la .lab { left: 44px; top: 1041px; height: 64px; }
+  body.la #tick { left: 214px; top: 1042px; width: 820px; height: 62px; }
+  body.la #tick .sl.in { transform: translateX(820px); transition: none; }
+  body.la #tick .sl.out { transform: translateX(-900px); }
+  body.la #tick .tx { font-size: 24px; width: 770px; }
+
+  /* ---------- layout B: BTC + ETH charts in separate slots ---------- */
+  body.lb .cbar { position: absolute; left: 24px; width: 1032px; height: 56px; display: flex; align-items: center; gap: 12px; padding-left: 18px; box-sizing: border-box;
+                  font: 700 18px Inter, sans-serif; color: var(--off); }
+  body.lb .cbar .c { width: 30px; height: 30px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font: 900 18px Inter, sans-serif; color: #fff; }
+  body.lb .cbar small { font: 600 13px Inter, sans-serif; letter-spacing: 2px; color: var(--muted); }
+  body.lb .plate { width: 470px !important; height: 52px !important; padding: 0 6px 0 0 !important; left: 580px !important; background: transparent !important; border: 0 !important; }
+  body.lb #BTC { top: 258px !important; } body.lb #ETH { top: 702px !important; }
+  body.lb .plate .left { align-items: flex-end; } body.lb .plate .cap, body.lb .plate .chg-cap { display: none !important; }
+  body.lb .plate .price { font-size: 30px !important; }
+  body.lb .plate .chg { font-size: 15px !important; padding: 5px 10px !important; min-width: 100px !important; }
+  body.lb #band { top: 1144px !important; height: 56px !important; }
+  body.lb #band .slide { height: 56px; }
+  body.lb #bar { left: 584px; top: 1212px; width: 336px; height: 408px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); box-sizing: border-box; }
+  body.lb .lab { left: 606px; top: 1230px; height: 24px; }
+  body.lb #tick { left: 604px; top: 1268px; width: 296px; height: 336px; }
+  body.lb #tick .sl { align-items: flex-start; flex-direction: column; gap: 14px; }
+  body.lb #tick .sl.in { transform: translateX(320px); transition: none; }
+  body.lb #tick .sl.out { transform: translateX(-340px); }
+  body.lb #tick .sl svg { width: 34px; height: 34px; }
+  body.lb #tick .tx { font-size: 32px; width: 296px; }
+
+  .ph { position: absolute; box-sizing: border-box; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+
+  /* VDO.Ninja face cam (optional) */
+  #cam { position: absolute; overflow: hidden; display: none; border-radius: 14px; }
+  body.vdo #cam { display: block; }
+  #cam iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
+
+  /* preview helpers */
+  .hole { position: absolute; display: none; align-items: center; justify-content: center; background: #2a2c31; border-radius: 14px; font: 700 34px Inter, sans-serif; color: #8a8c92; text-align: center; }
+  body.preview .hole { display: flex; }
+  body.vdo .hole.cam { display: none !important; }
+  .safe { position: absolute; display: none; box-sizing: border-box; border: 3px dashed rgba(255,60,60,.9); background: rgba(255,0,0,.14); font: 800 18px Inter, sans-serif; color: #ff8080; padding: 8px 12px; }
+  body.safe .safe { display: block; }
+  body.still *, body.still *::before { transition: none !important; animation-duration: 0s !important; }
+</style>
+<link rel="stylesheet" href="price.css">
+<link rel="stylesheet" href="news.css">
+</head>
+<body>
+<div id="holes"></div>
+<div id="cam"></div>
+<div id="bg"></div>
+<div id="frames"></div>
+
+<div id="hdr">
+  <div id="logo"></div>
+  <div id="brand"><b>DAILY CRYPTO</b><span>BY LEGACY EARN</span></div>
+  <div id="clk"><span class="dot"></span><div class="col"><span class="l1">LIVE 24/7 · <span id="clkday"></span></span><span class="l2"><span id="clktime">--:--:--</span><small>IST</small></span></div></div>
+</div>
+
+<div id="extra"></div>
+<div class="plate" id="BTC">
+  <div class="left"><div class="cap"><b>BTC</b> / USD · LIVE</div><div class="price">—</div></div>
+  <div class="right"><div class="chg pos">—</div><div class="chg-cap">24H CHANGE</div></div>
+  <div class="status">UPDATING…</div>
+</div>
+<div class="plate" id="ETH">
+  <div class="left"><div class="cap"><b>ETH</b> / USD · LIVE</div><div class="price">—</div></div>
+  <div class="right"><div class="chg pos">—</div><div class="chg-cap">24H CHANGE</div></div>
+  <div class="status">UPDATING…</div>
+</div>
+
+<div id="band"><div id="sweep"></div><div id="timer"><i></i></div></div>
+<div id="bar" class="abs"></div><div class="lab"><i></i>CRYPTO LIVE</div>
+<div id="tick" data-nofit></div>
+
+<div class="safe" style="left:0;top:0;width:1080px;height:150px">YouTube top bar (approx.)</div>
+<div class="safe" style="left:0;top:1440px;width:760px;height:480px">Live chat + title (approx.)</div>
+<div class="safe" style="left:930px;top:1100px;width:150px;height:640px">Buttons (approx.)</div>
+
+<script>
+  (() => {
+    const q = new URLSearchParams(location.search);
+    const off = (k) => q.get(k) === "0";
+    const B = document.body;
+    const L = q.get("layout") === "b" ? "b" : "a";
+    B.classList.add("l" + L);
+    for (const k of ["preview", "safe", "still"]) if (q.get(k)) B.classList.add(k);
+
+    // slots per layout: [x, y, w, h, label]
+    const SLOTS = L === "a"
+      ? { charts: [[24, 376, 1032, 581, "CHARTS<br>(full Display Capture, 16:9)"]], cam: [24, 1121, 896, 504] }
+      : { charts: [[24, 312, 1032, 376, "BTC CHART"], [24, 756, 1032, 376, "ETH CHART"]], cam: [24, 1212, 544, 408] };
+    const R = 12;
+    const rr = ([x, y, w, h]) => `M${x + R} ${y}H${x + w - R}Q${x + w} ${y} ${x + w} ${y + R}V${y + h - R}Q${x + w} ${y + h} ${x + w - R} ${y + h}H${x + R}Q${x} ${y + h} ${x} ${y + h - R}V${y + R}Q${x} ${y} ${x + R} ${y}Z`;
+    const all = [...SLOTS.charts, SLOTS.cam];
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='1080' height='1920'><path fill-rule='evenodd' d='M0 0H1080V1920H0Z ${all.map(rr).join(" ")}'/></svg>`;
+    const mask = `url("data:image/svg+xml,${encodeURIComponent(svg)}") 0 0/1080px 1920px no-repeat`;
+    const bg = document.getElementById("bg");
+    bg.style.webkitMask = mask; bg.style.mask = mask;
+
+    const el = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
+    const holes = document.getElementById("holes"), frames = document.getElementById("frames"), extra = document.getElementById("extra");
+    for (const [x, y, w, h, lab] of SLOTS.charts) holes.appendChild(el(`<div class="hole" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">${lab}</div>`));
+    const [cx, cy, cw, ch] = SLOTS.cam;
+    holes.appendChild(el(`<div class="hole cam" style="left:${cx}px;top:${cy}px;width:${cw}px;height:${ch}px">FACE CAM</div>`));
+    Object.assign(document.getElementById("cam").style, { left: cx + "px", top: cy + "px", width: cw + "px", height: ch + "px" });
+    const fr = (x, y, w, h) => frames.appendChild(el(`<div class="frame" style="left:${x - 2}px;top:${y - 2}px;width:${w + 4}px;height:${h + 4}px"></div>`));
+    if (L === "a") {
+      fr(...SLOTS.charts[0]); fr(cx, cy, cw, ch);
+      extra.appendChild(el(`<div class="ph" style="left:24px"></div>`)); extra.appendChild(el(`<div class="ph" style="left:546px"></div>`));
+    } else {
+      // chart blocks: a title bar (coin + live price) on top of each chart slot, one frame around both
+      const bar = (y, c, g, name, pair) => extra.appendChild(el(`<div class="cbar" style="top:${y}px"><span class="c" style="background:${c}">${g}</span>${name}<small>${pair}</small></div>`));
+      bar(256, "var(--btc)", "₿", "Bitcoin", "BTC / USD"); bar(700, "var(--eth)", "Ξ", "Ethereum", "ETH / USD");
+      fr(24, 256, 1032, 432); fr(24, 700, 1032, 432); fr(cx, cy, cw, ch);
+      frames.appendChild(el(`<div style="position:absolute;left:24px;top:311px;width:1032px;height:1px;background:rgba(245,183,49,.35)"></div>`));
+      frames.appendChild(el(`<div style="position:absolute;left:24px;top:755px;width:1032px;height:1px;background:rgba(245,183,49,.35)"></div>`));
+    }
+
+    if (off("ticker")) { document.getElementById("tick").remove(); }
+    if (off("price")) document.querySelectorAll(".plate").forEach((e) => e.remove());
+    if (off("news")) document.getElementById("band").remove();
+
+    const vdo = q.get("vdo");
+    if (vdo) {
+      const v = new URLSearchParams();
+      v.set("view", vdo);
+      if (q.get("vdopw")) v.set("password", q.get("vdopw"));
+      if (q.get("vdoroom")) { v.set("room", q.get("vdoroom")); v.set("solo", ""); }
+      for (const k of ["cleanoutput", "cover", "transparent"]) v.set(k, "");
+      v.set("scale", "100");
+      if (q.get("vdomute") === "1") v.set("noaudio", "");
+      const f = document.createElement("iframe");
+      f.src = "https://vdo.ninja/?" + v.toString().replace(/=(&|$)/g, "$1");
+      f.allow = "autoplay; fullscreen";
+      f.setAttribute("allowtransparency", "true");
+      document.getElementById("cam").appendChild(f);
+      B.classList.add("vdo");
+    }
+
+    const tF = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+    const dF = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", weekday: "short", day: "2-digit", month: "short" });
+    const ct = document.getElementById("clktime"), cd = document.getElementById("clkday");
+    const tickClock = () => { const n = new Date(); ct.textContent = tF.format(n); cd.textContent = dF.format(n).replace(",", "").toUpperCase();
+      setTimeout(tickClock, 1000 - (Date.now() % 1000) + 5); };
+    tickClock();
+
+    const load = (src) => { const s = document.createElement("script"); s.src = src; document.body.appendChild(s); };
+    if (!off("ticker")) load("slides.js");
+    if (!off("price")) load("price.js");
+    if (!off("news")) load("news.js");
+  })();
+</script>
+</body>
+</html>
